@@ -449,3 +449,34 @@ reset request.jwt.claim.sub;
 select t_ok(not (student_portal('AAAAAAAA') ? 'parent_phone') and student_portal('AAAAAAAA')::text not like '%+994501234567%','tələbə portalına nömrə verilmir');
 reset role;
 \echo 'NO ERRORS: valideyn nömrəsinin məxfiliyi keçdi'
+
+-- 023: Qəşəm başlama tarixini və ödənişin (işarələnmə) tarixini dəyişir, hər dəyişiklik jurnala düşür.
+insert into payments(id,teacher_id,student_id,amount,paid_on) values('00000000-0000-4000-8000-0000000000f9',(select teacher_id from classes where id='00000000-0000-4000-8000-0000000000c2'),'00000000-0000-4000-8000-0000000000b3',77,current_date) on conflict do nothing;
+set role authenticated;
+set request.jwt.claim.sub='00000000-0000-4000-8000-0000000000a1';
+select toggle_payment_assistant('00000000-0000-4000-8000-0000000000a5',true);
+set request.jwt.claim.sub='00000000-0000-4000-8000-0000000000a5';
+select t_ok(payment_assistant_ledger(date_trunc('month',current_date)::date)->'students'->0 ? 'billing_start' and jsonb_array_length(payment_assistant_ledger(date_trunc('month',current_date)::date)->'students'->0->'payments')>=0,'köməkçi başlama tarixini və ödənişləri görür');
+select t_ok(payment_assistant_ledger(date_trunc('month',current_date)::date)::text not like '%0000000000f9%','başqa müəllimin ödənişi sızmır');
+select t_ok((payment_assistant_set_start('00000000-0000-4000-8000-0000000000b1',(date_trunc('month',current_date)-interval '2 month')::date+14)->>'saved')::boolean,'başlama tarixi dəyişir');
+select t_err($q$select payment_assistant_set_start('00000000-0000-4000-8000-0000000000b3',current_date)$q$,'başqa müəllimin tələbəsinin başlama tarixi dəyişmir');
+select t_err($q$select payment_assistant_set_start('00000000-0000-4000-8000-0000000000b1',null)$q$,'boş başlama tarixi rədd edilir');
+select t_err($q$select payment_assistant_set_paid_on('00000000-0000-4000-8000-0000000000f9',current_date-1)$q$,'başqa müəllimin ödənişinin tarixi dəyişmir');
+select t_err($q$select payment_assistant_set_paid_on((select (p->>'id')::uuid from jsonb_array_elements(payment_assistant_ledger(date_trunc('month',current_date)::date)->'students'->0->'payments') p limit 1),current_date+5)$q$,'gələcək tarix rədd edilir');
+select t_ok((payment_assistant_set_paid_on((select (p->>'id')::uuid from jsonb_array_elements((select s from jsonb_array_elements(payment_assistant_ledger(date_trunc('month',current_date)::date)->'students') s where s->>'id'='00000000-0000-4000-8000-0000000000b1')->'payments') p limit 1),current_date-3)->>'saved')::boolean,'işarələnmə tarixi dəyişir');
+reset role;
+select t_ok((select billing_start from students where id='00000000-0000-4000-8000-0000000000b1')=(date_trunc('month',current_date)-interval '2 month')::date+14,'başlama tarixi bazada yeniləndi');
+select t_ok(exists(select 1 from payments where student_id='00000000-0000-4000-8000-0000000000b1' and paid_on=current_date-3) and (select sum(amount) from payments where student_id='00000000-0000-4000-8000-0000000000b1')=200,'tarix dəyişdi, məbləğ dəyişmədi');
+select t_ok((select paid_on from payments where id='00000000-0000-4000-8000-0000000000f9')=current_date,'başqa müəllimin ödənişi toxunulmaz qaldı');
+select t_ok((select count(*) from assistant_payment_log where action='start' and actor_name='Qəşəm')=1 and (select count(*) from assistant_payment_log where action='paid_on' and new_value=(current_date-3)::text)=1,'tarix dəyişiklikləri jurnala yazılır');
+set role authenticated;
+set request.jwt.claim.sub='00000000-0000-4000-8000-0000000000a1';
+select toggle_payment_assistant('00000000-0000-4000-8000-0000000000a5',false);
+set request.jwt.claim.sub='00000000-0000-4000-8000-0000000000a5';
+select t_err($q$select payment_assistant_set_start('00000000-0000-4000-8000-0000000000b1',current_date)$q$,'bağlı köməkçi başlama tarixini dəyişmir');
+reset role;
+set role anon;
+reset request.jwt.claim.sub;
+select t_err($q$select payment_assistant_set_paid_on('00000000-0000-4000-8000-0000000000f9',current_date)$q$,'anon tarix dəyişmir');
+reset role;
+\echo 'NO ERRORS: Qəşəm tarixləri keçdi'

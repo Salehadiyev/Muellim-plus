@@ -718,6 +718,9 @@ body.ink-open { overflow: hidden; }
 .ls-start input { width: auto; min-height: 40px; padding: 4px 6px; }
 .btn.paid-at { min-height: 40px; padding: 4px 8px; font-size: 12px; margin-left: 4px; }
 .paid-at-text { margin-left: 4px; }
+.pa-month { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
+.pa-paid { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
+.pa-paid input, .pa-start input { width: auto; min-height: 40px; padding: 4px 6px; }
 .ls-bal { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 .ls-att { display: inline-flex; gap: 6px; }
 .btn.att { min-height: 40px; }

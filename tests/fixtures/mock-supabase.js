@@ -97,6 +97,15 @@ export function createClient() {
         db.assistant_payment_log.push({actor_name:helper.display_name,student_name:st.name,amount:a.p_expected_amount,billing_month:a.p_month,created_at:new Date().toISOString()});
         st.next_month='2099-01-01';save(db);return {data:{saved:true},error:null};
       }
+      if(fn==='payment_assistant_set_start'||fn==='payment_assistant_set_paid_on'){
+        const helper=(db.payment_assistants||[]).find(x=>x.user_id===getS()?.user?.id&&x.active);
+        if(!helper)return {data:null,error:{message:'Giriş icazəsi yoxdur'}};
+        let st,old,amount=0;
+        if(fn==='payment_assistant_set_start'){st=db.assistant_students.find(x=>x.id===a.p_student);old=st.billing_start;st.billing_start=a.p_date;}
+        else{st=db.assistant_students.find(x=>(x.payments||[]).some(q=>q.id===a.p_payment));const q=st.payments.find(x=>x.id===a.p_payment);old=q.paid_on;amount=q.amount;q.paid_on=a.p_date;}
+        db.assistant_payment_log.push({actor_name:helper.display_name,student_name:st.name,amount,billing_month:a.p_date.slice(0,8)+'01',action:fn.endsWith('start')?'start':'paid_on',old_value:old,new_value:a.p_date,created_at:new Date().toISOString()});
+        save(db);return {data:{saved:true},error:null};
+      }
       if(fn==='toggle_payment_assistant'){const helper=db.payment_assistants.find(x=>x.user_id===a.p_user);helper.active=a.p_active;save(db);return {data:null,error:null};}
       if(fn==='set_payment_assistant'){
         const helper=db.payment_assistants.find(x=>x.email===a.p_email);
