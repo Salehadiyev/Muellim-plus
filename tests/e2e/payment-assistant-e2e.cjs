@@ -10,7 +10,7 @@ const DB={classes:[],students:[],questions:[],tests:[],submissions:[],ai_usage:[
 (async()=>{
  const b=await chromium.launch(),ctx=await b.newContext({viewport:{width:390,height:844}}),errors=[];
  await ctx.route('**/*',r=>{const u=new URL(r.request().url());
-  if(u.hostname==='cdn.jsdelivr.net')return r.fulfill({contentType:'text/javascript',body:u.pathname.includes('supabase')?fs.readFileSync(path.join(ROOT,'tests/fixtures/mock-supabase.js')):''});
+  if(u.hostname==='cdn.jsdelivr.net')return r.fulfill({contentType:'text/javascript',body:u.pathname.includes('supabase')?fs.readFileSync(path.join(ROOT,'tests/fixtures/mock-supabase.js')):/html2canvas|jspdf/.test(u.pathname)?fs.readFileSync(path.join(ROOT,'tests/fixtures/stubs.js')):''});
   if(u.hostname!=='app.test')return r.abort();
   if(u.pathname==='/api/config')return r.fulfill({json:{supabaseUrl:'x',supabaseAnonKey:'k',models:[]}});
   const f=path.join(ROOT,u.pathname==='/'?'index.html':u.pathname);
@@ -39,6 +39,17 @@ const DB={classes:[],students:[],questions:[],tests:[],submissions:[],ai_usage:[
  assert.equal(await p.locator('[data-pa-paid="p1"]').inputValue(),prevM+'-14');
  for(const width of [390,768]){await p.setViewportSize({width,height:900});assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);}
  console.log('assistant dates: start and paid-on shown, edited and logged ok');
+ // eyni ödəniş cədvəli + PDF
+ await p.click('[data-pa-mode=table]');await p.waitForSelector('#payTable');
+ const cells=await p.$$eval('#payTable tbody tr:not(.pt-group) td',x=>x.map(td=>td.className+':'+td.textContent.replace(/\s+/g,' ').trim()));
+ assert.equal(cells[0],'pt-full:200 ₼📅 14 '+['yan','fev','mar','apr','may','iyn','iyl','avq','sen','okt','noy','dek'][Number(prevM.slice(5))-1]);
+ assert.match(cells[1],/^pt-part:50 ₼\/ 200 ₼/);assert.equal(cells.at(-2),'pt-sum:250 ₼');
+ assert.match(await p.textContent('#payTable .pt-group'),/Riyaziyyat · 1 tələbə/);assert.equal(await p.locator('#payTable [data-hist]').count(),0);
+ for(const width of [390,768]){await p.setViewportSize({width,height:900});assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);}
+ await p.click('#ptPdf');await p.waitForSelector('text=PDF hazırdır.');
+ assert.match((await p.evaluate(()=>window.__pdf)).name,/^odenis-cedveli-\d{4}-\d{2}-\d{2}\.pdf$/);
+ await p.click('[data-pa-mode=list]');await p.waitForSelector('[data-assistant-pay]');
+ console.log('assistant pay table and pdf ok');
  await p.locator('[data-assistant-pay]').click();await p.waitForSelector('text=Ödəniş qeydə alındı.');assert.equal(await p.locator('[data-assistant-pay]').count(),0);
  const log=await p.evaluate(()=>JSON.parse(localStorage.getItem('mockdb')).assistant_payment_log);const marks=log.filter(l=>!l.action);assert.equal(marks.length,1);assert.equal(marks[0].actor_name,'Qəşəm');assert.equal(marks[0].amount,150);
  console.log('payment confirmed and audit saved ok');

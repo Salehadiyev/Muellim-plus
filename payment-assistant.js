@@ -1,4 +1,5 @@
 import { parentWhatsApp } from './parent-contact.js';
+import { payTableHtml, downloadPayTablePdf } from './pay-table.js';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Baku',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const money=n=>`${Number(n||0).toFixed(2)} ₼`;
@@ -13,7 +14,9 @@ export function assistantMonths(s,month){
   let cum=0,i=0;
   ps.forEach(p=>{cum+=Number(p.amount||0);while(i<out.length&&cum>=(i+1)*fee-0.004){out[i].pay=p;i++;}});
   const total=ps.reduce((a,p)=>a+Number(p.amount||0),0);
-  out.forEach((m,k)=>{m.paid=Math.min(fee,Math.max(0,total-k*fee));m.full=!!m.pay;});
+  const day=Number(s.pay_day)||Number(String(s.billing_start||'').slice(8,10))||1,t=today();
+  out.forEach((m,k)=>{m.paid=Math.min(fee,Math.max(0,total-k*fee));m.full=!!m.pay;
+    const [y,mm]=m.ym.split('-').map(Number);m.due=`${m.ym}-${String(Math.min(day,new Date(y,mm,0).getDate())).padStart(2,'0')}`;m.overdue=!m.full&&m.due<=t;});
   return out;
 }
 const monthLine=(m,fee)=>m.full?`<span class="pchip hi">✓ ${esc(m.ym)} ödənilib</span> <label class="pa-paid">📅<input type="date" value="${esc(String(m.pay.paid_on).slice(0,10))}" max="${today()}" data-pa-paid="${esc(m.pay.id)}" aria-label="${esc(m.ym)}: işarələnmə tarixi"></label>`
@@ -23,14 +26,32 @@ export async function paymentAssistantView(root,sb,access){
   root.querySelector('#assistantLogout').onclick=()=>sb.auth.signOut();
   const host=root.querySelector('#assistantContent');
   if(!access.active){host.innerHTML='<p class="notice" role="alert">Giriş icazən bağlanıb. Müəllimlə əlaqə saxla.</p>';return;}
-  let month=today().slice(0,7),filter='';
+  let month=today().slice(0,7),filter='',mode='list',group='';
   async function draw(){
     host.innerHTML='<p role="status">Yüklənir…</p>';
     const {data,error}=await sb.rpc('payment_assistant_ledger',{p_month:month+'-01'});
     if(!host.isConnected)return;
     if(error){host.innerHTML=`<p class="notice" role="alert">${esc(error.message||'Giriş icazəsi yoxdur')}</p>`;return;}
     const students=data?.students||[];
-    host.innerHTML=`<div class="card stack"><label class="field">Dərslərin ayı<input id="assistantMonth" type="month" value="${esc(month)}" min="2000-01" max="2100-01"></label><label class="field">Tələbəni axtar<input id="assistantSearch" type="search" value="${esc(filter)}" placeholder="Ad və ya qrup"></label><p class="small muted">Ödənişlər əvvəlki aylardan başlayaraq bağlanır. Yalnız həqiqətən qəbul edilmiş məbləği təsdiqlə.</p><p id="assistantNotice" role="status"></p></div><div id="assistantRows"></div>`;
+    const tabs=`<div class="ls-tabs pa-tabs" role="group" aria-label="Bölmələr"><button class="btn" data-pa-mode="list" aria-pressed="${mode==='list'}">Ödənişlər <span>Tələbələr və ödəniş qeydi</span></button><button class="btn" data-pa-mode="table" aria-pressed="${mode==='table'}">Cədvəl <span>Kim hansı ay nə qədər ödəyib</span></button></div>`;
+    if(mode==='table'){
+      const groups=[...new Set(students.map(s=>s.class_name||'Qrupsuz'))].sort((a,b)=>a.localeCompare(b,'az',{numeric:true}));
+      if(group&&!groups.includes(group))group='';
+      const has=students.some(s=>'billing_start' in s)||!students.length;
+      const list=students.filter(s=>!group||(s.class_name||'Qrupsuz')===group);
+      const rowsT=list.map(s=>{const ms=assistantMonths(s,month),fee=Number(s.monthly_fee||0),paid=(s.payments||[]).reduce((a,p)=>a+Number(p.amount||0),0);
+        return {id:s.id,name:s.name,group:s.class_name||'Qrupsuz',fee,paid,balance:ms.filter(m=>m.due<=today()).length*fee-paid,months:ms};});
+      host.innerHTML=`${tabs}<div class="card stack"><div class="row between" style="flex-wrap:wrap;gap:8px"><label class="field">Son ay<input id="assistantMonth" type="month" value="${esc(month)}" min="2000-01" max="2100-01"></label>${groups.length>1?`<label class="field">Qrup<select id="assistantGroup"><option value="">Bütün qruplar</option>${groups.map(g=>`<option ${g===group?'selected':''}>${esc(g)}</option>`).join('')}</select></label>`:''}</div><p id="assistantNotice" role="status"></p></div>
+        ${!has?'<p class="notice">Cədvəl üçün müəllim bazanı yeniləməlidir (023_assistant_dates.sql).</p>':list.length?`<div class="ls-section-title"><h2>Ödəniş cədvəli</h2><button type="button" class="btn small primary" id="ptPdf">⬇ PDF kimi yüklə</button></div>${payTableHtml(rowsT,month,{curYm:today().slice(0,7)})}`:'<p class="empty">Tələbə tapılmadı.</p>'}`;
+      host.querySelectorAll('[data-pa-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.paMode;draw();});
+      host.querySelector('#assistantMonth').onchange=e=>{if(/^\d{4}-\d{2}$/.test(e.target.value)){month=e.target.value;draw();}};
+      const gs=host.querySelector('#assistantGroup');if(gs)gs.onchange=e=>{group=e.target.value;draw();};
+      const pdfBtn=host.querySelector('#ptPdf');
+      if(pdfBtn)pdfBtn.onclick=async()=>{pdfBtn.disabled=true;const n=host.querySelector('#assistantNotice');
+        try{await downloadPayTablePdf(group);if(n)n.textContent='PDF hazırdır.';}catch(err){if(n)n.textContent=err.message||'PDF hazırlanmadı';}finally{pdfBtn.disabled=false;}};
+      return;
+    }
+    host.innerHTML=`${tabs}<div class="card stack"><label class="field">Dərslərin ayı<input id="assistantMonth" type="month" value="${esc(month)}" min="2000-01" max="2100-01"></label><label class="field">Tələbəni axtar<input id="assistantSearch" type="search" value="${esc(filter)}" placeholder="Ad və ya qrup"></label><p class="small muted">Ödənişlər əvvəlki aylardan başlayaraq bağlanır. Yalnız həqiqətən qəbul edilmiş məbləği təsdiqlə.</p><p id="assistantNotice" role="status"></p></div><div id="assistantRows"></div>`;
     const rows=()=>{host.querySelector('#assistantRows').innerHTML=students.filter(s=>(s.name+' '+s.class_name).toLocaleLowerCase('az').includes(filter.toLocaleLowerCase('az'))).map(s=>{
       const canPay=Number(s.monthly_fee)>0&&s.next_month?.slice(0,7)<=today().slice(0,7);
       const hasDates='billing_start' in s,ms=hasDates?assistantMonths(s,month):[],sel=ms.find(m=>m.ym===month);
@@ -61,6 +82,7 @@ export async function paymentAssistantView(root,sb,access){
     host.querySelectorAll('[data-pa-paid]').forEach(inp=>inp.onchange=()=>{const s=students.find(x=>(x.payments||[]).some(p=>p.id===inp.dataset.paPaid)),p=s.payments.find(x=>x.id===inp.dataset.paPaid);
       change(inp,'payment_assistant_set_paid_on',{p_payment:p.id,p_date:inp.value},`${s.name}: ${money(p.amount)} ödənişin tarixi ${inp.value} olsun?`,String(p.paid_on).slice(0,10));});
     };rows();
+    host.querySelectorAll('[data-pa-mode]').forEach(b=>b.onclick=()=>{mode=b.dataset.paMode;draw();});
     host.querySelector('#assistantSearch').oninput=e=>{filter=e.target.value;rows();};
     host.querySelector('#assistantMonth').onchange=e=>{if(/^\d{4}-\d{2}$/.test(e.target.value)){month=e.target.value;draw();}};
   }

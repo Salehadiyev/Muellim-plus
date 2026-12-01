@@ -925,3 +925,5 @@ body.ink-open { overflow: hidden; }
 .pt-print .pay-table { width: 100%; min-width: 0; }
 .pt-print .pay-table th, .pt-print .pay-table .pt-name, .pt-print .pay-table thead th { position: static; }
 .pt-print .pt-who { min-height: 0; color: #1F2937; }
+
+.pa-tabs { grid-template-columns: 1fr 1fr; margin-bottom: 12px; }
