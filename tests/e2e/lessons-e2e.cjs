@@ -17,7 +17,7 @@ const DB = { classes: [{ id: 'c1', name: '11A', teacher_id: 'u1' }], students: s
   const b = await chromium.launch(); const errs = [];
   const ctx = await b.newContext({ viewport: { width: 1024, height: 1200 } });
   await ctx.route('**/*', (route) => { const u = new URL(route.request().url());
-    if (u.hostname === 'cdn.jsdelivr.net') return route.fulfill({ contentType: 'text/javascript', body: u.pathname.includes('supabase') ? fs.readFileSync(path.join(FX, 'mock-supabase.js')) : '' });
+    if (u.hostname === 'cdn.jsdelivr.net') return route.fulfill({ contentType: 'text/javascript', body: u.pathname.includes('supabase') ? fs.readFileSync(path.join(FX, 'mock-supabase.js')) : /html2canvas|jspdf/.test(u.pathname) ? fs.readFileSync(path.join(FX, 'stubs.js')) : '' });
     if (u.hostname !== 'app.test') return route.abort();
     if (u.pathname === '/api/config') return route.fulfill({ json: { supabaseUrl: 'x', supabaseAnonKey: 'k', models: [] } });
     const f = path.join(ROOT, u.pathname === '/' ? 'index.html' : u.pathname); route.fulfill({ contentType: f.endsWith('.js') ? 'text/javascript' : f.endsWith('.css') ? 'text/css' : 'text/html', body: fs.readFileSync(f) }); });
@@ -88,6 +88,10 @@ const DB = { classes: [{ id: 'c1', name: '11A', teacher_id: 'u1' }], students: s
   await p.screenshot({ path: path.join(T, 'ls-pay-table.png'), fullPage: true });
   for (const width of [390, 768]) { await p.setViewportSize({ width, height: 1200 }); assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true); }
   await p.setViewportSize({ width: 1024, height: 1200 });
+  await p.click('#ptPdf'); await p.waitForFunction(() => window.__pdf);
+  const pdfInfo = await p.evaluate(() => window.__pdf);
+  assert.match(pdfInfo.name, /^odenis-cedveli-\d{4}-\d{2}-\d{2}\.pdf$/); assert.ok(pdfInfo.images >= 1); assert.equal(await p.locator('.pt-print').count(), 0);
+  console.log('pay table pdf:', pdfInfo.name.replace(/\d/g, '9'), pdfInfo.pages, 'page(s)');
   await p.click('#payTable [data-hist="s0"]'); await p.waitForSelector('#rvDialog[open] .h-month'); await p.evaluate(() => document.getElementById('rvDialog').close());
   await p.click('[data-ls-mode=payments]');
   console.log('pay table: months as columns, green paid cells, history link ok');

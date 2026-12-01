@@ -3859,6 +3859,46 @@ function payTableHtml(list, L, ym) {
   return `<div class="pt-legend small"><span class="pt-full">yaşıl — ay tam ödənilib</span><span class="pt-part">sarı — qismən</span><span class="pt-due">qırmızı — borc</span><span class="muted">📅 — ödənilib işarəsinin tarixi</span></div>
     <div class="pt-wrap card"><table class="pay-table" id="payTable"><thead>${head}</thead><tbody>${body}</tbody><tfoot>${foot}</tfoot></table></div>`;
 }
+// Ödəniş cədvəlini PDF faylı kimi yükləmək (A4 üfüqi; sətirlər yarıdan kəsilmir, başlıq hər səhifədə təkrarlanır)
+async function downloadPayTablePdf(groupName) {
+  const src = $('#payTable'); if (!src) return;
+  await loadScript('https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js');
+  await loadScript('https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js');
+  if (document.fonts?.ready) await document.fonts.ready;
+  const box = document.createElement('div');
+  box.className = 'pt-print';
+  box.innerHTML = `<h2>Ödəniş cədvəli${groupName ? ' · ' + esc(groupName) : ''}</h2><p class="small muted">Hazırlanma tarixi: ${esc(fmtDayAz(todayIso()))}</p>${$('.pt-legend')?.outerHTML || ''}`;
+  const table = src.cloneNode(true); table.removeAttribute('id'); box.appendChild(table);
+  document.body.appendChild(box);
+  try {
+    const scale = 2, top0 = box.getBoundingClientRect().top;
+    const canvas = await window.html2canvas(box, { scale, backgroundColor: '#ffffff', logging: false });
+    const yOf = (el, k) => Math.round((el.getBoundingClientRect()[k] - top0) * scale);
+    const thead = table.querySelector('thead'), hTop = yOf(thead, 'top'), hBot = yOf(thead, 'bottom');
+    const bottoms = [...table.querySelectorAll('tbody tr, tfoot tr')].map((tr) => yOf(tr, 'bottom'));
+    const { jsPDF } = window.jspdf;
+    const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'landscape', compress: true });
+    const M = 8, W = 297 - 2 * M, Hmm = 210 - 2 * M, k = W / canvas.width, pageH = Math.floor(Hmm / k);
+    let y = 0, page = 0;
+    while (y < canvas.height - 2) {
+      const head = page > 0 ? hBot - hTop : 0;
+      let end = Math.min(canvas.height, y + pageH - head);
+      if (end < canvas.height) { const fit = bottoms.filter((b) => b > y && b <= end); if (fit.length) end = fit[fit.length - 1]; }
+      const part = document.createElement('canvas');
+      part.width = canvas.width; part.height = head + (end - y);
+      const ctx = part.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, part.width, part.height);
+      if (head) ctx.drawImage(canvas, 0, hTop, canvas.width, head, 0, 0, canvas.width, head);
+      ctx.drawImage(canvas, 0, y, canvas.width, end - y, 0, head, canvas.width, end - y);
+      if (page) pdf.addPage();
+      pdf.addImage(part.toDataURL('image/jpeg', 0.92), 'JPEG', M, M, W, part.height * k);
+      y = end; page++;
+    }
+    const name = ('odenis-cedveli-' + (groupName ? groupName + '-' : '') + todayIso()).replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '');
+    pdf.save(name + '.pdf');
+    toast('PDF hazırdır');
+  } finally { box.remove(); }
+}
 const balanceChip = (b) => (b > 0.004 ? `<span class="pchip low">Borc: ${money(b)}</span>` : b < -0.004 ? `<span class="pchip hi">Avans: ${money(-b)}</span>` : '<span class="pchip">Borc yoxdur</span>');
 
 // Son əməli geri almaq üçün aşağıda çıxan zolaq
@@ -3933,7 +3973,7 @@ async function lessonsView() {
         <span class="small"><strong style="color:var(--green)">✓ ${sum.came}</strong> gəldi · <strong style="color:var(--red)">✗ ${sum.missed}</strong> gəlmədi</span>
         <button class="btn small ok" id="allCame">✓ Qeyd olunmayanlar gəldi</button>
       </div>
-      ${lessonsMode==='table' ? `<div class="ls-section-title"><h2>Ödəniş cədvəli</h2><span class="muted small">${list.length} tələbə · adına toxun — tarixçə açılır</span></div>${list.length ? payTableHtml(list, L, ym) : '<div class="card"><div class="empty">Hələ tələbə yoxdur.</div></div>'}</div>` : `
+      ${lessonsMode==='table' ? `<div class="ls-section-title"><h2>Ödəniş cədvəli</h2><span class="row" style="gap:8px"><span class="muted small">${list.length} tələbə · adına toxun — tarixçə açılır</span>${list.length ? '<button type="button" class="btn small primary" id="ptPdf">⬇ PDF kimi yüklə</button>' : ''}</span></div>${list.length ? payTableHtml(list, L, ym) : '<div class="card"><div class="empty">Hələ tələbə yoxdur.</div></div>'}</div>` : `
       <div class="ls-section-title"><h2>${lessonsMode==='attendance'?'Davamiyyət · '+esc(fmtDayAz(date)):'Aylıq ödənişlər'}</h2><span class="muted small">${lessonsMode==='attendance'?`${sum.came} gəldi · ${sum.missed} gəlmədi · ${list.length-sum.came-sum.missed} qeyd gözləyir`:list.length+' tələbə'}</span></div>
       ${rows.length ? `<section class="card ls-list">${rows.map(({ x, g, day }) => `<div class="ls-row" data-sid="${x.id}">
           <div class="ls-who"><a href="#/student/${x.id}"><strong>${esc(x.full_name)}</strong></a><div class="ls-payment-only" data-inline-contact="${x.id}"></div><span class="small muted">${esc(x.classes?.name || '')} · ${esc(monthName(ym))}: ${g.came} dərs${g.missed ? `, ${g.missed} gəlmədi` : ''}</span></div>
@@ -4047,6 +4087,7 @@ async function lessonsView() {
       };
     });
     $$('[data-hist]').forEach((b) => b.onclick = () => openHistory(byId[b.dataset.hist], L, ym, reload));
+    $('#ptPdf') && ($('#ptPdf').onclick = (e) => busy(e.currentTarget, () => downloadPayTablePdf(cls ? (classes.find(([id]) => id === cls) || [])[1] : '')).catch(fail));
   };
   draw();
 }
