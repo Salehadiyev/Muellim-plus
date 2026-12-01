@@ -714,6 +714,10 @@ body.ink-open { overflow: hidden; }
 .ls-money { display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .ls-day { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); }
 .ls-day input { width: 56px; min-height: 40px; padding: 4px 6px; text-align: center; }
+.ls-start { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--muted); }
+.ls-start input { width: auto; min-height: 40px; padding: 4px 6px; }
+.btn.paid-at { min-height: 40px; padding: 4px 8px; font-size: 12px; margin-left: 4px; }
+.paid-at-text { margin-left: 4px; }
 .ls-bal { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 .ls-att { display: inline-flex; gap: 6px; }
 .btn.att { min-height: 40px; }

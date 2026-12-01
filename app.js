@@ -3799,22 +3799,37 @@ function billingOf(x, L, ym) {
   const paid = ps.reduce((a, p) => a + Number(p.amount || 0), 0);
   const today = todayIso(), curYm = today.slice(0, 7);
   const start = ymOf(x.billing_start) || curYm;
+  // ödəniş günü yazılmayıbsa — başlama tarixinin günü
+  const day = x.pay_day || Number(String(x.billing_start || '').slice(8, 10)) || 1;
   const last = ym > curYm ? ym : curYm;
   const months = [];
-  if (fee > 0) for (let m = start; m <= last && months.length < 120; m = shiftYm(m, 1)) months.push({ ym: m, due: dueDateOf(m, x.pay_day) });
+  if (fee > 0) for (let m = start; m <= last && months.length < 120; m = shiftYm(m, 1)) months.push({ ym: m, due: dueDateOf(m, day) });
   let left = paid;
   months.forEach((m) => { m.paid = Math.min(fee, Math.max(0, left)); left -= fee; m.full = m.paid >= fee - 0.004; m.overdue = !m.full && m.due <= today; });
+  // Hər "ödənilib" ayı üçün onu tamamlayan ödəniş (tarixi = işarələnmə tarixi)
+  if (fee > 0) {
+    const asc = ps.slice().sort((a, b) => String(a.paid_on).localeCompare(String(b.paid_on)) || String(a.created_at || '').localeCompare(String(b.created_at || '')));
+    let cum = 0, i = 0;
+    asc.forEach((p) => { cum += Number(p.amount || 0); while (i < months.length && cum >= (i + 1) * fee - 0.004) { months[i].pay = p; i++; } });
+  }
   const owed = months.filter((m) => m.due <= today).length * fee;
   const mLs = ls.filter((l) => ymOf(l.lesson_date) === ym);
   return { fee, ps, ls, paid, balance: owed - paid, months, sel: months.find((m) => m.ym === ym) || null, next: months.find((m) => !m.full) || null,
     came: mLs.filter((l) => l.status === 'came').length, missed: mLs.filter((l) => l.status === 'missed').length,
     mPaid: ps.filter((p) => ymOf(p.paid_on) === ym).reduce((a, p) => a + Number(p.amount || 0), 0) };
 }
-function monthChip(g, ym) {
+// İşarələnmə tarixi: edit=true olanda toxunub dəyişmək olur
+function paidAtTag(m, edit) {
+  if (!m?.pay?.paid_on) return '';
+  const t = `📅 ${esc(fmtDayAz(m.pay.paid_on))}`;
+  return edit ? ` <button type="button" class="btn small paid-at" data-paid-at="${esc(m.pay.id)}" title="İşarələnmə tarixini dəyiş" aria-label="İşarələnmə tarixi ${esc(fmtDayAz(m.pay.paid_on))} — dəyiş">${t} ✎</button>`
+    : ` <span class="small muted paid-at-text">${t}</span>`;
+}
+function monthChip(g, ym, edit = false) {
   if (!g.fee) return '<span class="pchip">aylıq məbləğ yazılmayıb</span>';
   const m = g.sel;
   if (!m) return '<span class="pchip">—</span>';
-  if (m.full) return `<span class="pchip hi">✓ ${esc(monthName(ym))} ödənilib</span>`;
+  if (m.full) return `<span class="pchip hi">✓ ${esc(monthName(ym))} ödənilib</span>${paidAtTag(m, edit)}`;
   if (m.overdue) return `<span class="pchip low">Gecikir · ${money(g.fee - m.paid)}</span>`;
   return `<span class="pchip mid">Gözlənilir · ${esc(fmtDayAz(m.due))}${m.paid > 0 ? ` (${money(m.paid)} ödənilib)` : ''}</span>`;
 }
@@ -3896,8 +3911,9 @@ async function lessonsView() {
       ${rows.length ? `<section class="card ls-list">${rows.map(({ x, g, day }) => `<div class="ls-row" data-sid="${x.id}">
           <div class="ls-who"><a href="#/student/${x.id}"><strong>${esc(x.full_name)}</strong></a><div class="ls-payment-only" data-inline-contact="${x.id}"></div><span class="small muted">${esc(x.classes?.name || '')} · ${esc(monthName(ym))}: ${g.came} dərs${g.missed ? `, ${g.missed} gəlmədi` : ''}</span></div>
           <span class="ls-money ls-payment-only"><label class="ls-price" title="Aylıq məbləğ — qəbul edilən pul deyil">Aylıq ₼<input type="number" min="0" step="1" inputmode="decimal" value="${x.lesson_price ?? ''}" placeholder="aylıq" data-price="${x.id}" aria-label="${esc(x.full_name)}: aylıq ödəniş"></label>
-            <label class="ls-day" title="Ödəniş günü">ayın<input type="number" min="1" max="31" inputmode="numeric" value="${x.pay_day ?? ''}" placeholder="1" data-pday="${x.id}" aria-label="${esc(x.full_name)}: ödəniş günü" ${ledgerNeeds016 ? 'disabled' : ''}>-i</label></span>
-          <span class="ls-bal ls-payment-only">${monthChip(g, ym)}${g.balance > g.fee + 0.004 ? balanceChip(g.balance) : g.balance < -0.004 ? balanceChip(g.balance) : ''}</span>
+            <label class="ls-day" title="Ödəniş günü">ayın<input type="number" min="1" max="31" inputmode="numeric" value="${x.pay_day ?? ''}" placeholder="1" data-pday="${x.id}" aria-label="${esc(x.full_name)}: ödəniş günü" ${ledgerNeeds016 ? 'disabled' : ''}>-i</label>
+            <label class="ls-start" title="Başlama tarixi — hesab bu aydan başlayır">Başlama<input type="date" value="${esc(String(x.billing_start || '').slice(0, 10))}" data-bstart="${x.id}" aria-label="${esc(x.full_name)}: başlama tarixi" ${ledgerNeeds016 ? 'disabled' : ''}></label></span>
+          <span class="ls-bal ls-payment-only">${monthChip(g, ym, true)}${g.balance > g.fee + 0.004 ? balanceChip(g.balance) : g.balance < -0.004 ? balanceChip(g.balance) : ''}</span>
           <span class="ls-att ls-attendance-only" role="group" aria-label="${esc(x.full_name)}: ${esc(fmtDayAz(date))}">
             <button class="btn small att ${day?.status === 'came' ? 'on-came' : ''}" data-att="came" data-s="${x.id}" aria-pressed="${day?.status === 'came'}">✓ Gəldi</button>
             <button class="btn small att ${day?.status === 'missed' ? 'on-miss' : ''}" data-att="missed" data-s="${x.id}" aria-pressed="${day?.status === 'missed'}">✗ Gəlmədi</button>${day?`<button class="btn small" data-att="${day.status}" data-clear-att data-s="${x.id}">Qeydi sil</button>`:'<span class="ls-unmarked">Qeyd olunmayıb</span>'}</span>
@@ -3942,6 +3958,17 @@ async function lessonsView() {
       showUndo(`${x.full_name}: ödəniş günü dəyişdi`,async()=>{const {error:e}=await sb.from('students').update({pay_day:x.pay_day??null}).eq('id',x.id);if(e)throw e;await reload();});
       await reload();
     });
+    $$('[data-bstart]').forEach((inp) => inp.onchange = async () => {
+      const x = byId[inp.dataset.bstart];
+      const v = /^\d{4}-\d{2}-\d{2}$/.test(inp.value) ? inp.value : null;
+      if (!v && x.lesson_price) { toast('Başlama tarixini seçin'); inp.value = String(x.billing_start || '').slice(0, 10); return; }
+      const { error } = await sb.from('students').update({ billing_start: v }).eq('id', x.id);
+      if (error) return fail(needSql(error, '016_monthly.sql'));
+      toast(v ? `Başlama tarixi: ${fmtDayAz(v)}` : 'Başlama tarixi silindi');
+      showUndo(`${x.full_name}: başlama tarixi dəyişdi`,async()=>{const {error:e}=await sb.from('students').update({billing_start:x.billing_start??null}).eq('id',x.id);if(e)throw e;await reload();});
+      await reload();
+    });
+    $$('[data-paid-at]').forEach((b) => b.onclick = () => editPaidAt(L.payments.find((p) => p.id === b.dataset.paidAt), byId, reload));
     // Davamiyyət ayrıca silinir; təkrar toxunma qeydi dəyişmir. Hər əməl geri alına bilər.
     $$('[data-att]').forEach((b) => b.onclick = () => busy(b, async () => {
       const x = byId[b.dataset.s]; const want = b.dataset.att;
@@ -4004,15 +4031,15 @@ function openHistory(x, L, ym, reload) {
     + (g.fee ? (g.sel?.full ? `Aylıq ödəniş (${money(g.fee)}) ödənilib.` : g.sel ? `Aylıq ödəniş ${money(g.fee)} — ödəniş günü ${fmtDayAz(g.sel.due)}${g.sel.paid > 0 ? `, ${money(g.sel.paid)} ödənilib` : ''}.` : '') : '')
     + (g.balance > g.fee + 0.004 ? ` Ümumi borc: ${money(g.balance)}.` : '');
   openDialog(esc(x.full_name) + ' · ödəniş və dərslər', `
-    <div class="row between"><span>${monthChip(g, ym)} ${balanceChip(g.balance)}</span><button type="button" class="btn small" id="hCopy">Valideyn üçün hesabatı kopyala</button></div>
+    <div class="row between"><span>${monthChip(g, ym, true)} ${balanceChip(g.balance)}</span><button type="button" class="btn small" id="hCopy">Valideyn üçün hesabatı kopyala</button></div>
     <p class="small muted pre">${esc(report)}</p>
     <h3>Aylar</h3>
     ${g.months.length ? `<div class="h-list">${g.months.slice().reverse().map((m) => `<div class="h-row h-month"><span class="h-d">${esc(ymLabel(m.ym))}</span>
         <span class="small muted">ödəniş günü ${esc(fmtDayAz(m.due))}</span><span class="h-m">${money(g.fee)}</span>
-        <span>${m.full ? '<span class="pchip hi">✓ ödənilib</span>' : m.overdue ? `<span class="pchip low">gecikir · ${money(g.fee - m.paid)}</span>` : `<span class="pchip mid">gözlənilir${m.paid > 0 ? ` · ${money(m.paid)} ödənilib` : ''}</span>`}</span></div>`).join('')}</div>`
+        <span>${m.full ? '<span class="pchip hi">✓ ödənilib</span>' + paidAtTag(m, true) : m.overdue ? `<span class="pchip low">gecikir · ${money(g.fee - m.paid)}</span>` : `<span class="pchip mid">gözlənilir${m.paid > 0 ? ` · ${money(m.paid)} ödənilib` : ''}</span>`}</span></div>`).join('')}</div>`
       : '<p class="small muted">Aylıq məbləğ yazılmayıb.</p>'}
     <p class="ls-guide small">Səhv qeydi burada silə bilərsən. Sildikdən sonra “Geri al” ilə bərpa etmək mümkündür. Düzgün ödənişi Ödənişlərdən, davamiyyəti isə uyğun dərs günündən yenidən qeyd et.</p><h3>Ödənişlər</h3>
-    ${g.ps.length ? `<div class="h-list">${g.ps.map((p) => `<div class="h-row"><span class="h-d">${esc(fmtDayAz(p.paid_on))}</span><span class="h-k pay">💳 Ödəniş</span><span class="h-t">${esc(p.note || '')}</span><span class="h-m">+${money(p.amount)}</span><button class="btn small danger" data-hdp="${p.id}" aria-label="Sil">Sil</button></div>`).join('')}</div>`
+    ${g.ps.length ? `<div class="h-list">${g.ps.map((p) => `<div class="h-row"><span class="h-d"><button type="button" class="btn small paid-at" data-hpd="${p.id}" aria-label="Tarixi dəyiş">${esc(fmtDayAz(p.paid_on))} ✎</button></span><span class="h-k pay">💳 Ödəniş</span><span class="h-t">${esc(p.note || '')}</span><span class="h-m">+${money(p.amount)}</span><button class="btn small danger" data-hdp="${p.id}" aria-label="Sil">Sil</button></div>`).join('')}</div>`
       : '<p class="small muted">Hələ ödəniş yoxdur.</p>'}
     <h3>Dərslər · ${esc(monthName(ym))}</h3>
     ${mLs.length ? `<div class="h-list">${mLs.map((l) => `<div class="h-row"><span class="h-d">${esc(fmtDayAz(l.lesson_date))}</span><span class="h-k ${l.status === 'came' ? 'came' : 'miss'}">${l.status === 'came' ? '✓ Gəldi' : '✗ Gəlmədi'}</span><span class="h-t">${esc(l.topic || '')}</span><span></span><button class="btn small danger" data-hdl="${l.id}" aria-label="Sil">Sil</button></div>`).join('')}</div>`
@@ -4030,6 +4057,32 @@ function openHistory(x, L, ym, reload) {
   };
   $$('[data-hdl]', dlg).forEach((b) => b.onclick = del('lessons', g.ls.find((l) => l.id === b.dataset.hdl)));
   $$('[data-hdp]', dlg).forEach((b) => b.onclick = del('payments', g.ps.find((p) => p.id === b.dataset.hdp)));
+  $$('[data-paid-at]', dlg).forEach((b) => b.onclick = () => editPaidAt(g.ps.find((p) => p.id === b.dataset.paidAt), { [x.id]: x }, reload));
+  $$('[data-hpd]', dlg).forEach((b) => b.onclick = () => editPaidAt(g.ps.find((p) => p.id === b.dataset.hpd), { [x.id]: x }, reload));
+}
+
+// "Ödənilib" işarəsinin tarixini (ödənişin alındığı günü) dəyişmək
+function editPaidAt(p, byId, reload) {
+  if (!p) return;
+  const x = byId[p.student_id] || {};
+  openDialog('İşarələnmə tarixi', `<form id="paidAtForm" class="stack"><div class="ls-pay-person"><h3>${esc(x.full_name || '')}</h3><p>${money(p.amount)} ödəniş</p></div>
+    <label>Ödənildi işarəsinin tarixi<input name="paid_on" type="date" required value="${esc(String(p.paid_on || '').slice(0, 10))}"></label>
+    <p class="muted small">Bu ödəniş bir neçə ayı bağlayırsa, tarix hamısında dəyişir. Məbləğ dəyişmir.</p><p id="paidAtError" role="alert"></p>
+    <button class="btn primary" type="submit">Tarixi yadda saxla</button></form>`);
+  const dlg = $('#rvDialog'), form = $('#paidAtForm');
+  form.onsubmit = (e) => { e.preventDefault();
+    const v = String(new FormData(form).get('paid_on'));
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+    if (v === String(p.paid_on).slice(0, 10)) { dlg.close(); return; }
+    busy($('button[type=submit]', form), async () => {
+      const { error } = await sb.from('payments').update({ paid_on: v }).eq('id', p.id);
+      if (error) throw error;
+      dlg.close(); toast(`Tarix: ${fmtDayAz(v)}`);
+      const old = p.paid_on;
+      showUndo(`${x.full_name || ''}: işarələnmə tarixi dəyişdi`, async () => { const { error: er } = await sb.from('payments').update({ paid_on: old }).eq('id', p.id); if (er) throw er; await reload(); });
+      await reload();
+    }).catch((err) => { $('#paidAtError', form).textContent = err.message || 'Tarix dəyişmədi. Yenidən yoxlayın.'; });
+  };
 }
 
 async function studentWorkView(id) {

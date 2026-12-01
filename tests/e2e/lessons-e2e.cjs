@@ -62,6 +62,23 @@ const DB = { classes: [{ id: 'c1', name: '11A', teacher_id: 'u1' }], students: s
   console.log('undo remains available until dismissed');
   await p.click('#undoBar button'); await p.waitForFunction((r) => document.querySelector(r + ' .ls-bal').textContent.includes('Gecikir'), row(0)); console.log('pay undone:', (await db()).payments.length);
   await pay(); await p.waitForFunction((r) => document.querySelector(r + ' .ls-bal').textContent.includes('ödənilib'), row(0));
+  // işarələnmə tarixi görünür və dəyişir
+  await p.waitForSelector(`${row(0)} [data-paid-at]`);
+  await p.click(`${row(0)} [data-paid-at]`); await p.waitForSelector('#paidAtForm');
+  const newPaid = first.slice(0, 8) + '02';
+  await p.fill('#paidAtForm [name=paid_on]', newPaid); await p.click('#paidAtForm button[type=submit]');
+  await p.waitForFunction((v) => JSON.parse(localStorage.getItem('mockdb')).payments[0].paid_on === v, newPaid);
+  await p.waitForFunction((r) => /2/.test(document.querySelector(r + ' [data-paid-at]')?.textContent || ''), row(0));
+  await p.click('#undoBar [data-undo]'); await p.waitForFunction((v) => JSON.parse(localStorage.getItem('mockdb')).payments[0].paid_on !== v, newPaid);
+  console.log('paid-at date: shown, edited, undone');
+  // başlama tarixi təqvimlə
+  assert.equal(await p.locator(`${row(0)} [data-bstart]`).inputValue(), first);
+  const prevYm = (() => { const d0 = new Date(nd.getFullYear(), nd.getMonth() - 1, 15); return `${d0.getFullYear()}-${pad2(d0.getMonth() + 1)}-15`; })();
+  await p.fill(`${row(0)} [data-bstart]`, prevYm);
+  await p.waitForFunction((v) => JSON.parse(localStorage.getItem('mockdb')).students[0].billing_start === v, prevYm);
+  await p.waitForSelector('#undoBar:not([hidden])');
+  await p.click('#undoBar [data-undo]'); await p.waitForFunction((v) => JSON.parse(localStorage.getItem('mockdb')).students[0].billing_start === v, first);
+  console.log('start date: edited with calendar and undone');
   // Nərgiz: aylıq 150, ayın 28-i
   await p.fill(`${row(1)} [data-price]`, '150'); await p.dispatchEvent(`${row(1)} [data-price]`, 'change'); await p.waitForSelector('text=Aylıq məbləğ yadda saxlandı');
   await p.fill(`${row(1)} [data-pday]`, '28'); await p.dispatchEvent(`${row(1)} [data-pday]`, 'change'); await p.waitForSelector('text=Ödəniş günü: ayın 28-i');
