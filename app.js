@@ -3833,6 +3833,32 @@ function monthChip(g, ym, edit = false) {
   if (m.overdue) return `<span class="pchip low">Gecikir · ${money(g.fee - m.paid)}</span>`;
   return `<span class="pchip mid">Gözlənilir · ${esc(fmtDayAz(m.due))}${m.paid > 0 ? ` (${money(m.paid)} ödənilib)` : ''}</span>`;
 }
+// Ödəniş cədvəli: sətirdə tələbə, sütunda ay; xanada həmin ay üçün ödənilən məbləğ (yaşıl = tam)
+function payTableHtml(list, L, ym) {
+  const curYm = todayIso().slice(0, 7), end = ym > curYm ? ym : curYm;
+  const rows = list.map((x) => ({ x, g: billingOf(x, L, ym) }));
+  let start = rows.reduce((a, r) => (r.g.months[0] && r.g.months[0].ym < a ? r.g.months[0].ym : a), end);
+  if (shiftYm(start, 11) < end) start = shiftYm(end, -11);
+  const cols = []; for (let m = start; m <= end; m = shiftYm(m, 1)) cols.push(m);
+  const groups = [...new Map(rows.map((r) => [r.x.class_id, r.x.classes?.name || 'Qrupsuz'])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'az', { numeric: true }));
+  const cell = (g, ym2) => {
+    const m = g.months.find((k) => k.ym === ym2);
+    if (!m) return '<td class="pt-none" aria-label="hesab yoxdur">·</td>';
+    if (m.paid > 0) return `<td class="${m.full ? 'pt-full' : 'pt-part'}"><strong>${money(m.paid)}</strong>${m.full ? '' : `<small>/ ${money(g.fee)}</small>`}${m.pay ? `<small>📅 ${esc(fmtDayAz(m.pay.paid_on).replace(/ \d{4}$/, ''))}</small>` : ''}</td>`;
+    return m.overdue ? `<td class="pt-due"><strong>${money(g.fee)}</strong><small>borc</small></td>` : `<td class="pt-wait"><small>gözlənilir</small></td>`;
+  };
+  const head = `<tr><th class="pt-name">Tələbə</th>${cols.map((c) => `<th>${esc(ymLabel(c))}</th>`).join('')}<th>Cəmi ödənib</th><th>Borc</th></tr>`;
+  const body = groups.map(([cid, name]) => {
+    const rs = rows.filter((r) => r.x.class_id === cid);
+    return `<tr class="pt-group"><th colspan="${cols.length + 3}">${esc(name)} · ${rs.length} tələbə</th></tr>` + rs.map(({ x, g }) => `<tr>
+      <th class="pt-name"><button type="button" class="pt-who" data-hist="${x.id}">${esc(x.full_name)}</button>${g.fee ? `<small>aylıq ${money(g.fee)}</small>` : '<small>aylıq məbləğ yoxdur</small>'}</th>
+      ${cols.map((c) => cell(g, c)).join('')}<td class="pt-sum">${money(g.paid)}</td><td class="${g.balance > 0.004 ? 'pt-debt' : 'pt-sum'}">${g.balance > 0.004 ? money(g.balance) : '—'}</td></tr>`).join('');
+  }).join('');
+  const tot = cols.map((c) => rows.reduce((a, r) => a + (r.g.months.find((k) => k.ym === c)?.paid || 0), 0));
+  const foot = `<tr class="pt-total"><th class="pt-name">Cəmi</th>${tot.map((t) => `<td>${money(t)}</td>`).join('')}<td>${money(rows.reduce((a, r) => a + r.g.paid, 0))}</td><td>${money(rows.reduce((a, r) => a + Math.max(0, r.g.balance), 0))}</td></tr>`;
+  return `<div class="pt-legend small"><span class="pt-full">yaşıl — ay tam ödənilib</span><span class="pt-part">sarı — qismən</span><span class="pt-due">qırmızı — borc</span><span class="muted">📅 — ödənilib işarəsinin tarixi</span></div>
+    <div class="pt-wrap card"><table class="pay-table" id="payTable"><thead>${head}</thead><tbody>${body}</tbody><tfoot>${foot}</tfoot></table></div>`;
+}
 const balanceChip = (b) => (b > 0.004 ? `<span class="pchip low">Borc: ${money(b)}</span>` : b < -0.004 ? `<span class="pchip hi">Avans: ${money(-b)}</span>` : '<span class="pchip">Borc yoxdur</span>');
 
 // Son əməli geri almaq üçün aşağıda çıxan zolaq
@@ -3884,12 +3910,12 @@ async function lessonsView() {
     view().innerHTML = `
       <div class="lesson-workspace" data-mode="${lessonsMode}">
       <div class="page-head"><div><span class="ls-eyebrow">DƏRS DƏFTƏRİ</span><h1>Dərslər</h1><p class="muted">Davamiyyəti qeyd et, aylıq ödənişləri ayrıca izlə.</p></div></div>
-      <div class="ls-tabs" role="group" aria-label="Dərs dəftərinin bölmələri"><button class="btn" data-ls-mode="attendance" aria-pressed="${lessonsMode==='attendance'}">Davamiyyət <span>Kim gəlib, kim gəlməyib?</span></button><button class="btn" data-ls-mode="payments" aria-pressed="${lessonsMode==='payments'}">Ödənişlər <span>Aylıq məbləğ və ödəniş qeydi</span></button></div>
-      <div class="ls-guide"><strong>${lessonsMode==='attendance'?'1. Dərs gününü seç → 2. Gəldi / Gəlmədi işarələ':'1. Tələbəni seç → 2. Ödəniş qeyd et → 3. Məbləği təsdiqlə'}</strong><p>${lessonsMode==='attendance'?'Davamiyyət ödəniş hesabını dəyişmir. Səhv qeydi qarşı düymə ilə dəyişə və ya “Qeydi sil” ilə təmizləyə bilərsən.':'Yalnız qəbul etdiyin pulu qeyd et. Aylıq məbləği dəyişmək ödəniş yazmaq demək deyil.'}</p></div>
+      <div class="ls-tabs" role="group" aria-label="Dərs dəftərinin bölmələri"><button class="btn" data-ls-mode="attendance" aria-pressed="${lessonsMode==='attendance'}">Davamiyyət <span>Kim gəlib, kim gəlməyib?</span></button><button class="btn" data-ls-mode="payments" aria-pressed="${lessonsMode==='payments'}">Ödənişlər <span>Aylıq məbləğ və ödəniş qeydi</span></button><button class="btn" data-ls-mode="table" aria-pressed="${lessonsMode==='table'}">Cədvəl <span>Kim hansı ay nə qədər ödəyib</span></button></div>
+      <div class="ls-guide ls-no-table"><strong>${lessonsMode==='attendance'?'1. Dərs gününü seç → 2. Gəldi / Gəlmədi işarələ':'1. Tələbəni seç → 2. Ödəniş qeyd et → 3. Məbləği təsdiqlə'}</strong><p>${lessonsMode==='attendance'?'Davamiyyət ödəniş hesabını dəyişmir. Səhv qeydi qarşı düymə ilə dəyişə və ya “Qeydi sil” ilə təmizləyə bilərsən.':'Yalnız qəbul etdiyin pulu qeyd et. Aylıq məbləği dəyişmək ödəniş yazmaq demək deyil.'}</p></div>
       ${ledgerNeeds016 ? '<p class="notice">Aylıq ödəniş günü üçün bazanı yeniləyin: Supabase → SQL Editor → <strong>016_monthly.sql</strong> → Run.</p>' : ''}
       <div class="month-bar"><button class="btn small ls-payment-only" data-ym="-1" aria-label="Əvvəlki ay">‹</button><strong class="ls-payment-only">${esc(ymLabel(ym))}</strong><button class="btn small ls-payment-only" data-ym="1" aria-label="Növbəti ay">›</button>
         ${classes.length > 1 ? `<select id="lsClass" aria-label="Qrup" style="min-height:40px;width:auto;margin-left:auto"><option value="">Bütün qruplar</option>${classes.map(([id, n]) => `<option value="${id}" ${id === cls ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>` : ''}</div>
-      <section class="card stack ls-payment-only"><div class="row between"><strong id="phoneCount"></strong><label class="row"><input type="checkbox" id="missingPhonesOnly" ${missingPhonesOnly?'checked':''}> Nömrəsi olmayanlar</label></div><p class="muted small">Valideyn nömrəsini tələbənin yanından əlavə et və ya dəyiş.</p><p id="noMissingPhones" hidden>Bu qrupda bütün valideyn nömrələri yazılıb.</p></section>
+      <section class="card stack ls-payment-only ls-no-table"><div class="row between"><strong id="phoneCount"></strong><label class="row"><input type="checkbox" id="missingPhonesOnly" ${missingPhonesOnly?'checked':''}> Nömrəsi olmayanlar</label></div><p class="muted small">Valideyn nömrəsini tələbənin yanından əlavə et və ya dəyiş.</p><p id="noMissingPhones" hidden>Bu qrupda bütün valideyn nömrələri yazılıb.</p></section>
       <section class="grid ls-stats4 ls-payment-only">
         <div class="card stat"><div class="label">Tələbə</div><div class="value">${list.length}</div></div>
         <div class="card stat"><div class="label">${esc(monthName(ym))}: gözlənilən</div><div class="value" style="font-size:22px">${money(sum.exp)}</div></div>
@@ -3907,6 +3933,7 @@ async function lessonsView() {
         <span class="small"><strong style="color:var(--green)">✓ ${sum.came}</strong> gəldi · <strong style="color:var(--red)">✗ ${sum.missed}</strong> gəlmədi</span>
         <button class="btn small ok" id="allCame">✓ Qeyd olunmayanlar gəldi</button>
       </div>
+      ${lessonsMode==='table' ? `<div class="ls-section-title"><h2>Ödəniş cədvəli</h2><span class="muted small">${list.length} tələbə · adına toxun — tarixçə açılır</span></div>${list.length ? payTableHtml(list, L, ym) : '<div class="card"><div class="empty">Hələ tələbə yoxdur.</div></div>'}</div>` : `
       <div class="ls-section-title"><h2>${lessonsMode==='attendance'?'Davamiyyət · '+esc(fmtDayAz(date)):'Aylıq ödənişlər'}</h2><span class="muted small">${lessonsMode==='attendance'?`${sum.came} gəldi · ${sum.missed} gəlmədi · ${list.length-sum.came-sum.missed} qeyd gözləyir`:list.length+' tələbə'}</span></div>
       ${rows.length ? `<section class="card ls-list">${rows.map(({ x, g, day }) => `<div class="ls-row" data-sid="${x.id}">
           <div class="ls-who"><a href="#/student/${x.id}"><strong>${esc(x.full_name)}</strong></a><div class="ls-payment-only" data-inline-contact="${x.id}"></div><span class="small muted">${esc(x.classes?.name || '')} · ${esc(monthName(ym))}: ${g.came} dərs${g.missed ? `, ${g.missed} gəlmədi` : ''}</span></div>
@@ -3918,7 +3945,7 @@ async function lessonsView() {
             <button class="btn small att ${day?.status === 'came' ? 'on-came' : ''}" data-att="came" data-s="${x.id}" aria-pressed="${day?.status === 'came'}">✓ Gəldi</button>
             <button class="btn small att ${day?.status === 'missed' ? 'on-miss' : ''}" data-att="missed" data-s="${x.id}" aria-pressed="${day?.status === 'missed'}">✗ Gəlmədi</button>${day?`<button class="btn small" data-att="${day.status}" data-clear-att data-s="${x.id}">Qeydi sil</button>`:'<span class="ls-unmarked">Qeyd olunmayıb</span>'}</span>
           <span class="ls-act"><button class="btn small primary ls-payment-only" data-pay="${x.id}">+ Ödəniş qeyd et</button><button class="btn small" data-hist="${x.id}">Tarixçə</button></span>
-        </div>`).join('')}</section>` : '<div class="card"><div class="empty">Hələ tələbə yoxdur. <a href="#/students">Tələbələr</a> bölməsindən əlavə edin.</div></div>'}</div>`;
+        </div>`).join('')}</section>` : '<div class="card"><div class="empty">Hələ tələbə yoxdur. <a href="#/students">Tələbələr</a> bölməsindən əlavə edin.</div></div>'}</div>`}`;
     const refreshContacts=()=>{
       const missing=list.filter(x=>!x.parent_phone).length;
       $('#phoneCount').textContent=`${list.length} tələbədən ${missing}-nin valideyn nömrəsi yoxdur`;

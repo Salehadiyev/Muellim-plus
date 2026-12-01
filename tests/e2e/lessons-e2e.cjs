@@ -79,6 +79,18 @@ const DB = { classes: [{ id: 'c1', name: '11A', teacher_id: 'u1' }], students: s
   await p.waitForSelector('#undoBar:not([hidden])');
   await p.click('#undoBar [data-undo]'); await p.waitForFunction((v) => JSON.parse(localStorage.getItem('mockdb')).students[0].billing_start === v, first);
   console.log('start date: edited with calendar and undone');
+  // ödəniş cədvəli: sətir = tələbə, sütun = ay
+  await p.click('[data-ls-mode=table]'); await p.waitForSelector('#payTable');
+  assert.equal(await p.isVisible('[data-pay="s0"]'), false);
+  const hdr = await p.$$eval('#payTable thead th', (x) => x.map((e) => e.textContent.trim()));
+  const s0cells = await p.$$eval('#payTable tbody tr', (rs) => rs.filter((r) => r.textContent.includes('Əli')).map((r) => [...r.querySelectorAll('td')].map((td) => td.className + ':' + td.textContent.replace(/\s+/g, ' ').trim()).join(' | '))[0]);
+  console.log('pay table:', hdr.join(' / '), '||', s0cells, '|| group:', await p.textContent('#payTable .pt-group'));
+  await p.screenshot({ path: path.join(T, 'ls-pay-table.png'), fullPage: true });
+  for (const width of [390, 768]) { await p.setViewportSize({ width, height: 1200 }); assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true); }
+  await p.setViewportSize({ width: 1024, height: 1200 });
+  await p.click('#payTable [data-hist="s0"]'); await p.waitForSelector('#rvDialog[open] .h-month'); await p.evaluate(() => document.getElementById('rvDialog').close());
+  await p.click('[data-ls-mode=payments]');
+  console.log('pay table: months as columns, green paid cells, history link ok');
   // Nərgiz: aylıq 150, ayın 28-i
   await p.fill(`${row(1)} [data-price]`, '150'); await p.dispatchEvent(`${row(1)} [data-price]`, 'change'); await p.waitForSelector('text=Aylıq məbləğ yadda saxlandı');
   await p.fill(`${row(1)} [data-pday]`, '28'); await p.dispatchEvent(`${row(1)} [data-pday]`, 'change'); await p.waitForSelector('text=Ödəniş günü: ayın 28-i');
